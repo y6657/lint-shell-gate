@@ -1,0 +1,5 @@
+{
+  "shellcheck_severity": "error",
+  "extensions": ["sh", "bash"],
+  "exclude_dirs": [".git", "vendor", "node_modules"]
+}
