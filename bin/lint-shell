@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Local shell lint gate: syntax checks plus optional shellcheck.
+set -u
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+
+# shellcheck source=lib/detect.sh
+. "$ROOT_DIR/lib/detect.sh"
+# shellcheck source=lib/checks.sh
+. "$ROOT_DIR/lib/checks.sh"
+
+CONFIG_FILE="$ROOT_DIR/config/lint.json"
+SEVERITY=""
+VERBOSE=0
+TARGETS=()
+
+usage() {
+    cat <<'EOF'
+Usage: bin/lint-shell [options] [path ...]
+
+Options:
+  -c, --config PATH   Settings file (default: config/lint.json)
+  -s, --severity LVL  Override the shellcheck severity
+  -v, --verbose       Name each file as it is checked
+  -h, --help          Show this message
+
+With no paths, the current directory is scanned for shell files.
+EOF
+}
+
+read_severity() {
+    local file=$1
+    local value
+    value=$(sed -n 's/.*"shellcheck_severity"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' "$file" | head -n 1)
+    if [ -n "$value" ]; then
+        printf '%s\n' "$value"
+    else
+        printf 'error\n'
+    fi
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -c|--config)
+            CONFIG_FILE=$2
+            shift 2
+            ;;
+        -s|--severity)
+            SEVERITY=$2
+            shift 2
+            ;;
+        -v|--verbose)
+            VERBOSE=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            printf 'unknown option: %s\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+        *)
+            TARGETS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+while [ "$#" -gt 0 ]; do
+    TARGETS+=("$1")
+    shift
+done
+
+if [ -z "$SEVERITY" ]; then
+    if [ -f "$CONFIG_FILE" ]; then
+        SEVERITY=$(read_severity "$CONFIG_FILE")
+    else
+        SEVERITY="error"
+    fi
+fi
+
+if [ "${#TARGETS[@]}" -eq 0 ]; then
+    TARGETS=(".")
+fi
+
+collect_files() {
+    local target
+    for target in "${TARGETS[@]}"; do
+        if [ -f "$target" ]; then
+            printf '%s\n' "$target"
+            continue
+        fi
+        if [ -d "$target" ]; then
+            find "$target" \
+                \( -name .git -o -name vendor -o -name node_modules \) -prune -o \
+                \( -name '*.sh' -o -name '*.bash' \) -type f -print
+        fi
+    done | sort -u
+}
+
+failures=0
+checked=0
+
+while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    checked=$((checked + 1))
+    if [ "$VERBOSE" -eq 1 ]; then
+        printf 'checking %s\n' "$file"
+    fi
+    if ! check_file "$file" "$SEVERITY"; then
+        failures=$((failures + 1))
+    fi
+done < <(collect_files)
+
+if [ "$checked" -eq 0 ]; then
+    printf 'no shell files found\n' >&2
+    exit 1
+fi
+
+if have_shellcheck; then
+    tool="shellcheck $(shellcheck_version)"
+else
+    tool="shellcheck unavailable"
+fi
+
+printf 'checked %d file(s), %d failure(s); %s\n' "$checked" "$failures" "$tool"
+
+if [ "$failures" -gt 0 ]; then
+    exit 1
+fi
+exit 0
