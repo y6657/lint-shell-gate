@@ -8,4 +8,5 @@ is on the path.
 bin/lint-shell --verbose
 ```
 
-Self tests live in `tests/run-tests.sh` and need no network access.
+Run it from a pre-commit hook before staging shell edits; a non-zero exit stops
+the commit. Self tests live in `tests/run-tests.sh` and need no network access.
